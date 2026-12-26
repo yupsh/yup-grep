@@ -7,7 +7,7 @@
 #
 # grep exits 1 when no line matches (not an error); each helper captures stdout
 # with `|| true` and compares stdout regardless of exit status.
-set -eu
+set -o errexit -o nounset
 export LC_ALL=C
 
 fails=0

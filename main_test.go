@@ -1,89 +1,28 @@
 package main
 
 import (
-	"context"
-	"errors"
-	"strings"
 	"testing"
 
-	clix "github.com/gloo-foo/cli"
-	"github.com/spf13/afero"
-	urf "github.com/urfave/cli/v3"
+	"github.com/gloo-foo/cli/clitest"
 )
 
-// parse runs args through a bare command carrying the wrapper's flags and
-// returns the parsed accessor, so flag-dependent helpers are tested against real
-// parsed flags.
-func parse(t *testing.T, args ...string) *urf.Command {
-	t.Helper()
-	var got *urf.Command
-	app := &urf.Command{
-		Name:   name,
-		Flags:  spec.Flags,
-		Action: func(_ context.Context, c *urf.Command) error { got = c; return nil },
-	}
-	if err := app.Run(context.Background(), args); err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	return got
+func TestProgram(t *testing.T) {
+	const stdin = "b\na\n"
+	clitest.Check(t, program(), clitest.Files{
+		"one": "b 2\na 10\na 10\nC 1\n",
+		"two": "x y\n",
+	}, []clitest.Case{
+		{Args: []string{"-i", "c", "one"}, Stdin: stdin, Stdout: "C 1\n"},
+		{Args: []string{"-v", "a", "one"}, Stdin: stdin, Stdout: "b 2\nC 1\n"},
+		{Args: []string{"-n", "a", "one"}, Stdin: stdin, Stdout: "2:a 10\n3:a 10\n"},
+		{Args: []string{"-c", "a", "one", "two"}, Stdin: stdin, Stdout: "2\n"},
+		{Args: []string{"-w", "1", "one"}, Stdin: stdin, Stdout: "C 1\n"},
+		{Args: []string{"-x", "x y", "two", "one"}, Stdin: stdin, Stdout: "x y\n"},
+		{Args: []string{"-E", "^(a|C)", "one"}, Stdin: stdin, Stdout: "a 10\na 10\nC 1\n"},
+		{Args: []string{"a"}, Stdin: stdin, Stdout: "a\n"},
+		{Args: []string{"zz", "one"}, Stdin: stdin, Status: 1},
+		{Stdin: stdin, Stderr: "missing operand", Status: 1},
+	})
 }
 
-func invocation(t *testing.T, args ...string) clix.Invocation {
-	return clix.Invocation{Args: parse(t, args...), Stdin: strings.NewReader(""), Fs: afero.NewMemMapFs()}
-}
-
-func TestOptions(t *testing.T) {
-	cases := []struct {
-		name string
-		args []string
-		want int
-	}{
-		{"none", []string{name, "x"}, 0},
-		{"ignore-case", []string{name, "-i", "x"}, 1},
-		{"invert", []string{name, "-v", "x"}, 1},
-		{"line-number", []string{name, "-n", "x"}, 1},
-		{"count", []string{name, "-c", "x"}, 1},
-		{"word", []string{name, "-w", "x"}, 1},
-		{"line", []string{name, "-x", "x"}, 1},
-		{"extended", []string{name, "-E", "x"}, 1},
-		{"all", []string{name, "-i", "-v", "-n", "-c", "-w", "-x", "-E", "y"}, 7},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := len(options(parse(t, tc.args...))); got != tc.want {
-				t.Fatalf("options len=%d, want %d", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestBuild_MissingPatternIsUsageError(t *testing.T) {
-	src, filter, err := build(invocation(t, name))
-	if !errors.Is(err, ErrMissingPattern) {
-		t.Fatalf("err=%v, want ErrMissingPattern", err)
-	}
-	if src != nil || filter != nil {
-		t.Fatalf("src=%v filter=%v, want both nil on error", src, filter)
-	}
-	if err.Error() != string(ErrMissingPattern) {
-		t.Fatalf("message=%q, want %q", err.Error(), string(ErrMissingPattern))
-	}
-}
-
-func TestBuild_PassesPatternToGrep(t *testing.T) {
-	src, filter, err := build(invocation(t, name, "needle"))
-	if err != nil || src == nil || filter == nil {
-		t.Fatalf("build: src=%v filter=%v err=%v", src, filter, err)
-	}
-}
-
-func Test_main(t *testing.T) {
-	orig := runMain
-	t.Cleanup(func() { runMain = orig })
-	var gotName clix.Name
-	runMain = func(s clix.Spec, _ clix.Version) { gotName = s.Name }
-	main()
-	if gotName != name {
-		t.Fatalf("main used spec %q, want %s", gotName, name)
-	}
-}
+func TestMain_Version(t *testing.T) { clitest.CheckMain(t, main) }
